@@ -7,3 +7,4 @@ coverage
 .env.*
 !.env.example
 prisma/dev.db
+apps/api/.tmp-analysis
