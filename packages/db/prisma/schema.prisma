@@ -1,0 +1,315 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ProjectStatus {
+  draft
+  protocol_defined
+  literature_imported
+  deduplicated
+  title_abstract_screening_in_progress
+  title_abstract_screening_done
+  full_text_screening_in_progress
+  full_text_screening_done
+  extraction_in_progress
+  analysis_ready
+  analysis_done
+  draft_ready
+  completed
+}
+
+enum ScreeningStage {
+  title_abstract
+  full_text
+}
+
+enum ScreeningDecisionType {
+  include
+  exclude
+  maybe
+}
+
+enum ExtractedFieldStatus {
+  suggested
+  confirmed
+  rejected
+  edited
+  needs_manual_fill
+}
+
+enum AnalysisRunStatus {
+  pending
+  running
+  done
+  failed
+}
+
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ownedWorkspaces Workspace[] @relation("WorkspaceOwner")
+  projects        Project[]
+}
+
+model Workspace {
+  id        String   @id @default(cuid())
+  name      String
+  ownerId   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner    User      @relation("WorkspaceOwner", fields: [ownerId], references: [id])
+  projects Project[]
+}
+
+model Project {
+  id          String        @id @default(cuid())
+  workspaceId String
+  ownerId     String
+  title       String
+  reviewType  String
+  domain      String
+  status      ProjectStatus @default(draft)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspace          Workspace           @relation(fields: [workspaceId], references: [id])
+  owner              User                @relation(fields: [ownerId], references: [id])
+  reviewQuestion     ReviewQuestion?
+  outcomeDefinitions OutcomeDefinition[]
+  sourceRecords      SourceRecord[]
+  screeningDecisions ScreeningDecision[]
+  studies            Study[]
+  analysisRuns       AnalysisRun[]
+  manuscriptSections ManuscriptSection[]
+  auditEvents        AuditEvent[]
+}
+
+model ReviewQuestion {
+  id                       String   @id @default(cuid())
+  projectId                String   @unique
+  frameworkType            String
+  population               String?
+  interventionOrExposure   String?
+  comparator               String?
+  outcomesText             String?
+  studyTypes               String?
+  inclusionCriteria        String
+  exclusionCriteria        String
+  protocolDraft            String?
+  version                  Int      @default(1)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id])
+}
+
+model OutcomeDefinition {
+  id                  String   @id @default(cuid())
+  projectId           String
+  name                String
+  category            String
+  dataType            String
+  preferredEffectSize String
+  unit                String?
+  subgroupFieldsJson  String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  project     Project       @relation(fields: [projectId], references: [id])
+  outcomeData OutcomeData[]
+  analysisRuns AnalysisRun[]
+}
+
+model SourceRecord {
+  id                     String   @id @default(cuid())
+  projectId              String
+  sourceType             String
+  externalId             String?
+  doi                    String?
+  pmid                   String?
+  title                  String
+  abstract               String?
+  authorsJson            String?
+  journal                String?
+  year                   Int?
+  rawMetadataJson        String?
+  normalizedMetadataJson String?
+  dedupeClusterId        String?
+  importStatus           String   @default("imported")
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  project            Project             @relation(fields: [projectId], references: [id])
+  fullTextDocument   FullTextDocument?
+  screeningDecisions ScreeningDecision[]
+  studies            Study[]
+}
+
+model FullTextDocument {
+  id                   String   @id @default(cuid())
+  sourceRecordId       String   @unique
+  fileUrl              String
+  parseStatus          String
+  extractedText        String?
+  structuredSectionsJson String?
+  parserVersion        String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  sourceRecord SourceRecord @relation(fields: [sourceRecordId], references: [id])
+  evidenceSpans EvidenceSpan[]
+}
+
+model ScreeningDecision {
+  id                  String                @id @default(cuid())
+  projectId           String
+  sourceRecordId      String
+  reviewerId          String?
+  stage               ScreeningStage
+  decision            ScreeningDecisionType
+  exclusionReasonCode String?
+  rationale           String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  project      Project      @relation(fields: [projectId], references: [id])
+  sourceRecord SourceRecord @relation(fields: [sourceRecordId], references: [id])
+
+  @@unique([projectId, sourceRecordId, stage])
+}
+
+model Study {
+  id           String   @id @default(cuid())
+  projectId    String
+  sourceRecordId String
+  studyLabel   String
+  country      String?
+  setting      String?
+  designType   String?
+  sampleSize   Int?
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  project         Project          @relation(fields: [projectId], references: [id])
+  sourceRecord    SourceRecord     @relation(fields: [sourceRecordId], references: [id])
+  extractedFields ExtractedField[]
+  outcomeData     OutcomeData[]
+}
+
+model EvidenceSpan {
+  id                 String   @id @default(cuid())
+  fullTextDocumentId String
+  textSnippet        String
+  page               Int?
+  section            String?
+  charStart          Int?
+  charEnd            Int?
+  locatorJson        String?
+  createdAt          DateTime @default(now())
+
+  fullTextDocument FullTextDocument @relation(fields: [fullTextDocumentId], references: [id])
+  extractedFields  ExtractedField[]
+}
+
+model ExtractedField {
+  id              String               @id @default(cuid())
+  studyId         String
+  fieldName       String
+  candidateValue  String?
+  normalizedValue String?
+  unit            String?
+  status          ExtractedFieldStatus @default(suggested)
+  sourceSpanId    String?
+  extractorType   String
+  confirmedBy     String?
+  confirmedAt     DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  study      Study         @relation(fields: [studyId], references: [id])
+  sourceSpan EvidenceSpan? @relation(fields: [sourceSpanId], references: [id])
+}
+
+model OutcomeData {
+  id                    String   @id @default(cuid())
+  studyId               String
+  outcomeDefinitionId   String
+  arm1Label             String?
+  arm1N                 Int?
+  arm1Events            Int?
+  arm1Mean              Float?
+  arm1Sd                Float?
+  arm2Label             String?
+  arm2N                 Int?
+  arm2Events            Int?
+  arm2Mean              Float?
+  arm2Sd                Float?
+  effectSizeInputComplete Boolean @default(false)
+  confirmationStatus    String
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  study             Study             @relation(fields: [studyId], references: [id])
+  outcomeDefinition OutcomeDefinition @relation(fields: [outcomeDefinitionId], references: [id])
+}
+
+model AnalysisRun {
+  id                 String            @id @default(cuid())
+  projectId          String
+  outcomeDefinitionId String
+  modelType          String
+  effectMeasure      String
+  subgroupField      String?
+  paramsJson         String?
+  includedStudyIdsJson String?
+  resultJson         String?
+  artifactUrlsJson   String?
+  status             AnalysisRunStatus @default(pending)
+  errorLog           String?
+  createdBy          String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  project           Project           @relation(fields: [projectId], references: [id])
+  outcomeDefinition OutcomeDefinition @relation(fields: [outcomeDefinitionId], references: [id])
+}
+
+model ManuscriptSection {
+  id                String   @id @default(cuid())
+  projectId         String
+  sectionType       String
+  contentDraft      String?
+  citationLinksJson String?
+  evidenceLinksJson String?
+  status            String
+  version           Int      @default(1)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id])
+}
+
+model AuditEvent {
+  id         String   @id @default(cuid())
+  projectId  String
+  actorId    String?
+  entityType String
+  entityId   String
+  action     String
+  beforeJson String?
+  afterJson  String?
+  createdAt  DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id])
+}
